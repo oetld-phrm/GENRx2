@@ -1993,16 +1993,36 @@ exports.handler = async (event, context) => {
             try {
               const { question_id } = event.queryStringParameters;
   
-              const deleted = await sqlConnection`
-                DELETE FROM "question_bank"
-                WHERE question_id = ${question_id}
-                  AND created_by = (
-                    SELECT user_id
-                    FROM "users"
-                    WHERE user_email = ${userEmailAttribute}
-                  )
-                RETURNING question_id;
-              `;
+              const deleted = await sqlConnection.begin(async (transaction) => {
+                const question = await transaction`
+                  SELECT question_id
+                  FROM "question_bank"
+                  WHERE question_id = ${question_id}
+                    AND created_by = (
+                      SELECT user_id
+                      FROM "users"
+                      WHERE user_email = ${userEmailAttribute}
+                    );
+                `;
+
+                if (question.length === 0) return [];
+
+                await transaction`
+                  DELETE FROM "simulation_group_questions"
+                  WHERE question_id = ${question_id};
+                `;
+
+                return transaction`
+                  DELETE FROM "question_bank"
+                  WHERE question_id = ${question_id}
+                    AND created_by = (
+                      SELECT user_id
+                      FROM "users"
+                      WHERE user_email = ${userEmailAttribute}
+                    )
+                  RETURNING question_id;
+                `;
+              });
   
               if (deleted.length === 0) {
                 response.statusCode = 404;
