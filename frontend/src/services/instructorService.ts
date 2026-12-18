@@ -1092,6 +1092,7 @@ export interface IngestionStatusByFolder {
   documents: Record<string, IngestionStatus>;
   info: Record<string, IngestionStatus>;
   answer_key: Record<string, IngestionStatus>;
+  embeddingCount: number | null;
 }
 
 /**
@@ -1108,17 +1109,21 @@ async function getIngestionStatus(
   });
 
   try {
-    const data = await apiClient.request<{ byFolder?: Partial<IngestionStatusByFolder> }>(
+    const data = await apiClient.request<{
+      byFolder?: Partial<IngestionStatusByFolder>;
+      embeddingCount?: number | null;
+    }>(
       `instructor/ingestion_status?${queryParams.toString()}`
     );
     return {
       documents: data.byFolder?.documents ?? {},
       info: data.byFolder?.info ?? {},
       answer_key: data.byFolder?.answer_key ?? {},
+      embeddingCount: typeof data.embeddingCount === 'number' ? data.embeddingCount : null,
     };
   } catch (error) {
     console.error('Failed to fetch ingestion status:', error);
-    return { documents: {}, info: {}, answer_key: {} };
+    return { documents: {}, info: {}, answer_key: {}, embeddingCount: null };
   }
 }
 

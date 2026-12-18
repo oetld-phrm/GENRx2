@@ -16,6 +16,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as fc from 'fast-check';
+import { beforeAll, describe, expect, test } from '@jest/globals';
 
 describe('Bug Condition Exploration: Database Operations Use Correct Schema Names', () => {
   let instructorFunctionCode: string;
@@ -158,6 +159,20 @@ describe('Bug Condition Exploration: Database Operations Use Correct Schema Name
       
       // EXPECTED: Should not use patient_id variable in queries
       expect(usages.length).toBe(0);
+    });
+
+    test('GET /instructor/ingestion_status endpoint - reconciles per-file statuses with embeddings', () => {
+      const ingestionMatch = instructorFunctionCode.match(
+        /case "GET \/instructor\/ingestion_status":([\s\S]*?)break;/
+      );
+
+      expect(ingestionMatch).toBeTruthy();
+      const ingestionCode = ingestionMatch![1];
+
+      expect(ingestionCode).toContain("e.cmetadata->>'source'");
+      expect(ingestionCode).toContain("GROUP BY e.cmetadata->>'source'");
+      expect(ingestionCode).toContain('embeddingCountsByFolder[folder][filename] > 0 ? "completed" : "not processing"');
+      expect(ingestionCode).toContain('status !== "processing" && status !== "error"');
     });
 
     test('GET /instructor/student_patients_messages endpoint - queries chats table', () => {

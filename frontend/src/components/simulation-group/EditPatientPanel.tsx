@@ -520,6 +520,13 @@ function InfoTab({
                   {label}
                 </span>
                 <p className="text-xs mt-0.5" style={{ color: UI_COLORS.text.muted }}>{description}</p>
+                {type === 'llm' && (
+                  <p className="text-xs mt-1" style={{ color: UI_COLORS.text.body }}>
+                    Embeddings in knowledge base: {patientEditor.selectedPatientForEdit === 'new'
+                      ? 'Save patient to view'
+                      : patientEditor.embeddingCount ?? (patientEditor.embeddingCountLoaded ? 'Unavailable' : 'Loading…')}
+                  </p>
+                )}
               </div>
               <div className="flex items-center gap-2">
                 {patientEditor.uploadStatus[type] === 'uploading' && <Loader2 className="w-4 h-4 animate-spin" style={{ color: UI_COLORS.text.muted }} />}
@@ -677,9 +684,6 @@ function IngestionStatusBadge({
 }: {
   status?: import('@/services/instructorService').IngestionStatusOrQueued;
 }) {
-  // 'not processing' means the file isn't part of the RAG index (nothing to show).
-  if (!status || status === 'not processing') return null;
-
   const base = 'flex items-center gap-1 text-xs flex-shrink-0 whitespace-nowrap';
 
   if (status === 'queued' || status === 'processing') {
@@ -700,11 +704,26 @@ function IngestionStatusBadge({
     );
   }
 
-  // error
+  if (status === 'error') {
+    return (
+      <span className={base} style={{ color: '#dc2626' }} title="Document processing failed. Delete and re-upload this document to retry.">
+        <XCircle className="w-3 h-3" />
+        Error
+      </span>
+    );
+  }
+
+  if (status === 'not processing') {
+    return (
+      <span className={base} style={{ color: UI_COLORS.text.muted }} title="This document has not been processed for the AI.">
+        Not processed
+      </span>
+    );
+  }
+
   return (
-    <span className={base} style={{ color: '#dc2626' }} title="Processing failed. Delete and re-upload this document to retry.">
-      <XCircle className="w-3 h-3" />
-      Failed
+    <span className={base} style={{ color: UI_COLORS.text.muted }} title="The document processing status is not available yet.">
+      Status unknown
     </span>
   );
 }

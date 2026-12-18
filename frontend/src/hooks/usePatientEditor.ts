@@ -35,6 +35,8 @@ export interface UsePatientEditorReturn {
   uploadedFiles: Record<'llm' | 'patientInfo' /* | 'answerKey' */, UploadedFileInfo[]>;
   // Live ingestion status per uploaded file, keyed by filename (e.g. "record.pdf").
   ingestionStatus: Record<'llm' | 'patientInfo', Record<string, IngestionStatusOrQueued>>;
+  embeddingCount: number | null;
+  embeddingCountLoaded: boolean;
   editPatientProfilePicUrl: string | null;
   caseMaterials: CaseMaterial[];
   selectedMaterialId: string;
@@ -105,6 +107,8 @@ export function usePatientEditor({
 
   // Live document ingestion status (RAG embedding progress) + polling control.
   const [ingestionStatus, setIngestionStatus] = useState<Record<'llm' | 'patientInfo', Record<string, IngestionStatusOrQueued>>>({ llm: {}, patientInfo: {} });
+  const [embeddingCount, setEmbeddingCount] = useState<number | null>(null);
+  const [embeddingCountLoaded, setEmbeddingCountLoaded] = useState(false);
   const uploadedFilesRef = useRef(uploadedFiles);
   const ingestionPollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ingestionPollCancelled = useRef(false);
@@ -148,6 +152,8 @@ export function usePatientEditor({
       if (ingestionPollCancelled.current) return;
 
       const expected = uploadedFilesRef.current;
+      setEmbeddingCount(byFolder.embeddingCount);
+      setEmbeddingCountLoaded(true);
       const mapSection = (
         files: UploadedFileInfo[],
         serverMap: Record<string, IngestionStatusOrQueued>
@@ -267,14 +273,8 @@ export function usePatientEditor({
       });
       setIngestionStatus({ llm: initialLlm, patientInfo: initialPatientInfo });
 
-      // Kick off live ingestion polling for any files still being embedded.
-      const hasPending = [...llm, ...patientInfo].some(
-        (f) => !f.ingestionStatus || f.ingestionStatus === 'processing'
-          || recentlyUploadedRef.current.has(f.filename)
-      );
-      if (hasPending) {
-        pollIngestionStatus(patientId);
-      }
+      // Fetch the current embedding count even when all files are already processed.
+      pollIngestionStatus(patientId);
     } catch {
       setUploadedFiles({ llm: [], patientInfo: [] /* , answerKey: [] */ });
       uploadedFilesRef.current = { llm: [], patientInfo: [] };
@@ -294,6 +294,8 @@ export function usePatientEditor({
     if (!patient) return;
 
     setSelectedPatientForEdit(patientId);
+    setEmbeddingCount(null);
+    setEmbeddingCountLoaded(false);
     setEditPatientName((patient as any).patient_name || (patient as any).name || '');
     setEditPatientAge(((patient as any).patient_age || (patient as any).age || '').toString());
     setEditPatientGender((patient as any).patient_gender || (patient as any).gender || '');
@@ -368,6 +370,8 @@ export function usePatientEditor({
     setEditPatientProfilePicUrl(null);
     stopIngestionPolling();
     setIngestionStatus({ llm: {}, patientInfo: {} });
+    setEmbeddingCount(null);
+    setEmbeddingCountLoaded(false);
     recentlyUploadedRef.current.clear();
   };
 
@@ -385,6 +389,8 @@ export function usePatientEditor({
     uploadTimers.current = {};
     stopIngestionPolling();
     setIngestionStatus({ llm: {}, patientInfo: {} });
+    setEmbeddingCount(null);
+    setEmbeddingCountLoaded(false);
     recentlyUploadedRef.current.clear();
   };
 
@@ -681,6 +687,8 @@ export function usePatientEditor({
     filesLoading,
     uploadedFiles,
     ingestionStatus,
+    embeddingCount,
+    embeddingCountLoaded,
     editPatientProfilePicUrl,
     caseMaterials,
     selectedMaterialId,

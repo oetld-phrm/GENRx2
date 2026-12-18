@@ -1675,10 +1675,35 @@ exports.handler = async (event, context) => {
                     AND filepath LIKE ${simulation_group_id + "/" + persona_id + "/%"};
                 `;
 
+            const vectorTables = await sqlConnection`
+                    SELECT
+                      to_regclass('public.langchain_pg_embedding') AS embedding_table,
+                      to_regclass('public.langchain_pg_collection') AS collection_table;
+                `;
+            let embeddingCount = 0;
+            let indexedFileChunks = [];
+            if (vectorTables[0]?.embedding_table && vectorTables[0]?.collection_table) {
+              const embeddingCountResult = await sqlConnection`
+                      SELECT COUNT(*) AS embedding_count
+                      FROM langchain_pg_embedding e
+                      JOIN langchain_pg_collection c ON e.collection_id = c.uuid
+                      WHERE c.name = ${persona_id};
+                  `;
+              embeddingCount = Number(embeddingCountResult[0]?.embedding_count ?? 0);
+
+              indexedFileChunks = await sqlConnection`
+                      SELECT e.cmetadata->>'source' AS source, COUNT(*) AS chunk_count
+                      FROM langchain_pg_embedding e
+                      JOIN langchain_pg_collection c ON e.collection_id = c.uuid
+                      WHERE c.name = ${persona_id}
+                      AND e.cmetadata->>'source' LIKE ${`%/${simulation_group_id}/${persona_id}/%`}
+                      GROUP BY e.cmetadata->>'source';
+                  `;
+            }
+
             // Group by folder type so filenames can't collide across sections.
             // Also keep a flat map for backward compatibility (documents only).
             const byFolder = { documents: {}, info: {}, answer_key: {} };
-            const ingestionStatusMap = {};
             ingestionStatusData.forEach((row) => {
               const key = row.filename + "." + row.filetype;
               // filepath: group/persona/folder/file — folder is the 3rd segment
@@ -1686,15 +1711,43 @@ exports.handler = async (event, context) => {
               if (byFolder[folder]) {
                 byFolder[folder][key] = row.ingestion_status;
               }
-              if (folder === "documents") {
-                ingestionStatusMap[key] = row.ingestion_status;
-              }
             });
 
+            const embeddingCountsByFolder = { documents: {}, info: {}, answer_key: {} };
+            const sourcePrefix = `/${simulation_group_id}/${persona_id}/`;
+            indexedFileChunks.forEach(({ source, chunk_count }) => {
+              if (typeof source !== "string") return;
+              const sourceIndex = source.lastIndexOf(sourcePrefix);
+              if (sourceIndex < 0) return;
+
+              const [folder, ...filenameParts] =
+                source.slice(sourceIndex + sourcePrefix.length).split("/");
+              const filename = filenameParts.join("/");
+              if (!byFolder[folder] || !filename) return;
+              embeddingCountsByFolder[folder][filename] = Number(chunk_count);
+            });
+
+            Object.keys(byFolder).forEach((folder) => {
+              Object.entries(byFolder[folder]).forEach(([filename, status]) => {
+                if (status === "processing" || status === "error") return;
+                byFolder[folder][filename] =
+                  embeddingCountsByFolder[folder][filename] > 0 ? "completed" : "not processing";
+              });
+
+              Object.entries(embeddingCountsByFolder[folder]).forEach(([filename, chunkCount]) => {
+                const status = byFolder[folder][filename];
+                if (chunkCount > 0 && status !== "processing" && status !== "error") {
+                  byFolder[folder][filename] = "completed";
+                }
+              });
+            });
+
+            const ingestionStatusMap = { ...byFolder.documents };
             response.statusCode = 200;
             response.body = JSON.stringify({
               ...ingestionStatusMap,
               byFolder,
+              embeddingCount,
             });
           } catch (err) {
             response.statusCode = 500;

@@ -2940,6 +2940,10 @@ paths:
                         type: object
                         additionalProperties:
                           type: string
+                  embeddingCount:
+                    type: integer
+                    description: Number of embedding chunks currently stored for this patient's knowledge base.
+                    minimum: 0
                 additionalProperties:
                   type: string
                   description: Map containing documents-folder filenames as keys and ingestion_status as values.
