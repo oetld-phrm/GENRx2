@@ -276,7 +276,7 @@ def process_documents(
     embeddings (BedrockEmbeddings): The embeddings instance.
     record_manager (SQLRecordManager): Manages list of documents in the vectorstore for indexing.
     """
-    folders = ["documents", "info", "answer_key"]
+    folders = ["documents"]
     all_doc_chunks = []
     
     for folder in folders:
