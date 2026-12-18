@@ -2968,6 +2968,86 @@ paths:
         passthroughBehavior: "when_no_match"
         httpMethod: "POST"
         type: "aws_proxy"
+  /instructor/knowledge_base_chunks:
+    <<: *commonOptions
+    get:
+      tags:
+        - Instructor
+      summary: Get indexed text chunks for one LLM knowledge-base file
+      operationId: instructor_knowledge_base_chunks_GET
+      parameters:
+        - in: query
+          name: simulation_group_id
+          required: true
+          schema:
+            type: string
+          description: ID of the simulation group
+        - in: query
+          name: persona_id
+          required: true
+          schema:
+            type: string
+          description: ID of the patient persona
+        - in: query
+          name: filename
+          required: true
+          schema:
+            type: string
+          description: Uploaded filename, including extension
+        - in: query
+          name: offset
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - in: query
+          name: limit
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        "200":
+          description: Paginated indexed text chunks for the requested LLM file
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  chunks:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        content:
+                          type: string
+                  totalChunks:
+                    type: integer
+                  offset:
+                    type: integer
+                  limit:
+                    type: integer
+        "400":
+          description: Missing or invalid query parameters
+        "403":
+          description: Forbidden - the patient is not owned by the instructor
+        "404":
+          description: Patient not found in the specified simulation group
+        "500":
+          description: Internal Server Error
+      security:
+        - instructorAuthorizer: []
+      x-amazon-apigateway-integration:
+        uri:
+          Fn::Sub: "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${instructorFunction.Arn}/invocations"
+        passthroughBehavior: "when_no_match"
+        httpMethod: "POST"
+        type: "aws_proxy"
   /instructor/toggle_completion:
     <<: *commonOptions
     put:

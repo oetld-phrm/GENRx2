@@ -411,6 +411,7 @@ export interface InstructorDataService {
   deletePatientFile: (simulationGroupId: string, patientId: string, fileName: string, fileType: string, folderType: 'documents' | 'info' | 'answer_key') => Promise<void>;
   fetchPatientUploadedFiles: (simulationGroupId: string, patientId: string) => Promise<{ files: Record<'llm' | 'patientInfo' | 'answerKey', import('@/services/instructorService').UploadedFileInfo[]>; profilePictureUrl: string | null }>;
   getIngestionStatus: (simulationGroupId: string, patientId: string) => Promise<import('@/services/instructorService').IngestionStatusByFolder>;
+  getKnowledgeBaseChunks: (simulationGroupId: string, patientId: string, filename: string, offset?: number, limit?: number) => Promise<KnowledgeBaseChunksResponse>;
   updateFileDisplayName: (patientId: string, filename: string, filetype: string, displayName: string) => Promise<void>;
   updatePatientLLMEvaluation: (patientId: string, enabled: boolean) => Promise<void>;
   updatePatientVoiceEnabled: (patientId: string, simulationGroupId: string, enabled: boolean) => Promise<void>;
@@ -1095,6 +1096,18 @@ export interface IngestionStatusByFolder {
   embeddingCount: number | null;
 }
 
+export interface KnowledgeBaseChunk {
+  id: string;
+  content: string;
+}
+
+export interface KnowledgeBaseChunksResponse {
+  chunks: KnowledgeBaseChunk[];
+  totalChunks: number;
+  offset: number;
+  limit: number;
+}
+
 /**
  * Fetch ingestion status for every uploaded file of a patient, grouped by folder.
  * Used by the editor to poll live status after a document upload.
@@ -1125,6 +1138,26 @@ async function getIngestionStatus(
     console.error('Failed to fetch ingestion status:', error);
     return { documents: {}, info: {}, answer_key: {}, embeddingCount: null };
   }
+}
+
+async function getKnowledgeBaseChunks(
+  simulationGroupId: string,
+  patientId: string,
+  filename: string,
+  offset = 0,
+  limit = 20
+): Promise<KnowledgeBaseChunksResponse> {
+  const queryParams = new URLSearchParams({
+    simulation_group_id: simulationGroupId,
+    persona_id: patientId,
+    filename,
+    offset: String(offset),
+    limit: String(limit),
+  });
+
+  return apiClient.request<KnowledgeBaseChunksResponse>(
+    `instructor/knowledge_base_chunks?${queryParams.toString()}`
+  );
 }
 
 /**
@@ -2529,6 +2562,7 @@ export const instructorService: InstructorDataService = {
   deletePatientFile,
   fetchPatientUploadedFiles,
   getIngestionStatus,
+  getKnowledgeBaseChunks,
   updateFileDisplayName,
   updatePatientLLMEvaluation,
   updatePatientVoiceEnabled,

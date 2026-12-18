@@ -9,7 +9,7 @@ import UserAvatar from '@/components/UserAvatar';
 import VoicePreview from '@/components/prompt-playground/VoicePreview';
 import { UI_COLORS, SIMULATION_GROUP_COLOR_PALETTE } from '@/lib/colors';
 import type { UsePatientEditorReturn } from '@/hooks/usePatientEditor';
-import { instructorService, type OrganizationLabels, type GlobalRubricQuestion, type CaseMaterial, type UploadedFileInfo } from '@/services/instructorService';
+import { instructorService, type OrganizationLabels, type GlobalRubricQuestion, type CaseMaterial, type UploadedFileInfo, type KnowledgeBaseChunksResponse } from '@/services/instructorService';
 import { useNotification } from '@/components/notifications';
 import type { DTPAssignment } from '@/services/dtpBankService';
 import type { RecommendationAssignment } from '@/services/recommendationsBankService';
@@ -144,6 +144,7 @@ export function EditPatientPanel({
               patientEditor={patientEditor}
               profilePictures={profilePictures}
               labels={labels}
+              groupId={groupId}
               onSavePatient={onSavePatient}
             />
           )}
@@ -206,11 +207,13 @@ function InfoTab({
   patientEditor,
   profilePictures,
   labels,
+  groupId,
   onSavePatient,
 }: {
   patientEditor: UsePatientEditorReturn;
   profilePictures: Record<string, string>;
   labels: OrganizationLabels;
+  groupId: string;
   onSavePatient: () => Promise<void>;
 }) {
   const [previewFile, setPreviewFile] = useState<UploadedFileInfo | null>(null);
@@ -590,6 +593,8 @@ function InfoTab({
                         key={file.filename}
                         file={file}
                         fileType={type}
+                        simulationGroupId={groupId}
+                        patientId={patientEditor.selectedPatientForEdit}
                         ingestionStatus={patientEditor.ingestionStatus[type]?.[file.filename]}
                         onSaveDisplayName={patientEditor.handleDisplayNameSave}
                         onDelete={patientEditor.handleFileDelete}
@@ -734,6 +739,8 @@ function IngestionStatusBadge({
 function FileDisplayNameRow({
   file,
   fileType,
+  simulationGroupId,
+  patientId,
   ingestionStatus,
   onSaveDisplayName,
   onDelete,
@@ -742,6 +749,8 @@ function FileDisplayNameRow({
   file: import('@/services/instructorService').UploadedFileInfo;
   // Answer key file handling disabled — replaced by DTP/Recommendations Bank approach
   fileType: 'llm' | 'patientInfo' /* | 'answerKey' */;
+  simulationGroupId: string;
+  patientId: string | null;
   ingestionStatus?: import('@/services/instructorService').IngestionStatusOrQueued;
   onSaveDisplayName: (fileType: 'llm' | 'patientInfo' /* | 'answerKey' */, filename: string, displayName: string) => Promise<void>;
   onDelete: (fileType: 'llm' | 'patientInfo' /* | 'answerKey' */, filename: string) => Promise<void>;
@@ -750,6 +759,30 @@ function FileDisplayNameRow({
   const [localName, setLocalName] = useState(file.displayName || '');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [chunksDialogOpen, setChunksDialogOpen] = useState(false);
+  const [chunksResponse, setChunksResponse] = useState<KnowledgeBaseChunksResponse | null>(null);
+  const [chunksLoading, setChunksLoading] = useState(false);
+  const [chunksError, setChunksError] = useState<string | null>(null);
+
+  const loadChunks = async (offset = 0) => {
+    if (!patientId || patientId === 'new') return;
+    setChunksLoading(true);
+    setChunksError(null);
+    try {
+      const result = await instructorService.getKnowledgeBaseChunks(
+        simulationGroupId,
+        patientId,
+        file.filename,
+        offset
+      );
+      setChunksResponse(result);
+    } catch (error) {
+      console.error('Failed to load knowledge base chunks:', error);
+      setChunksError('Unable to load chunks. Please try again.');
+    } finally {
+      setChunksLoading(false);
+    }
+  };
 
   const handleBlur = async () => {
     if (localName === (file.displayName || '')) return;
@@ -764,6 +797,7 @@ function FileDisplayNameRow({
   };
 
   return (
+    <>
     <div
       className="flex items-start gap-3 p-3 rounded-lg"
       style={{ backgroundColor: UI_COLORS.background.tableHeader }}
@@ -776,6 +810,20 @@ function FileDisplayNameRow({
           </p>
           <IngestionStatusBadge status={ingestionStatus} />
         </div>
+        {fileType === 'llm' && patientId && patientId !== 'new' && (
+          <button
+            type="button"
+            onClick={() => {
+              setChunksDialogOpen(true);
+              setChunksResponse(null);
+              void loadChunks(0);
+            }}
+            className="text-xs underline underline-offset-2"
+            style={{ color: UI_COLORS.text.body }}
+          >
+            View indexed chunks
+          </button>
+        )}
         <div className="flex items-center gap-2">
           {/* Display name only applies to patient info files (visible to students) */}
           {fileType === 'patientInfo' && (
@@ -822,6 +870,81 @@ function FileDisplayNameRow({
         </div>
       </div>
     </div>
+    <Dialog open={chunksDialogOpen} onOpenChange={setChunksDialogOpen}>
+      <DialogContent className="max-h-[85vh] max-w-3xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle style={{ color: UI_COLORS.text.heading }}>Indexed chunks</DialogTitle>
+          <p className="text-sm break-all" style={{ color: UI_COLORS.text.muted }}>
+            {file.displayName || file.filename}
+          </p>
+        </DialogHeader>
+        {chunksLoading ? (
+          <div className="flex items-center gap-2 py-6 text-sm" style={{ color: UI_COLORS.text.muted }}>
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Loading chunks…
+          </div>
+        ) : chunksError ? (
+          <p role="alert" className="py-6 text-sm" style={{ color: '#dc2626' }}>{chunksError}</p>
+        ) : chunksResponse ? (
+          <>
+            <p className="text-sm" style={{ color: UI_COLORS.text.muted }}>
+              {chunksResponse.totalChunks} chunk{chunksResponse.totalChunks === 1 ? '' : 's'} indexed
+            </p>
+            <p className="text-xs" style={{ color: UI_COLORS.text.muted }}>
+              Display order may not match the original document order.
+            </p>
+            {chunksResponse.chunks.length > 0 ? (
+              <div className="space-y-3">
+                {chunksResponse.chunks.map((chunk, index) => (
+                  <section
+                    key={chunk.id}
+                    className="rounded-lg border p-3"
+                    style={{ borderColor: UI_COLORS.border.default }}
+                  >
+                    <h3 className="mb-2 text-xs font-medium" style={{ color: UI_COLORS.text.muted }}>
+                      Chunk {chunksResponse.offset + index + 1}
+                    </h3>
+                    <pre className="whitespace-pre-wrap break-words font-sans text-sm" style={{ color: UI_COLORS.text.body }}>
+                      {chunk.content}
+                    </pre>
+                  </section>
+                ))}
+              </div>
+            ) : (
+              <p className="py-6 text-sm" style={{ color: UI_COLORS.text.muted }}>
+                No chunks are indexed for this file.
+              </p>
+            )}
+            {chunksResponse.totalChunks > chunksResponse.limit && (
+              <div className="flex items-center justify-between border-t pt-3">
+                <button
+                  type="button"
+                  disabled={chunksLoading || chunksResponse.offset === 0}
+                  onClick={() => void loadChunks(Math.max(0, chunksResponse.offset - chunksResponse.limit))}
+                  className="text-sm disabled:opacity-50"
+                  style={{ color: UI_COLORS.text.body }}
+                >
+                  Previous
+                </button>
+                <span className="text-xs" style={{ color: UI_COLORS.text.muted }}>
+                  Page {Math.floor(chunksResponse.offset / chunksResponse.limit) + 1} of {Math.ceil(chunksResponse.totalChunks / chunksResponse.limit)}
+                </span>
+                <button
+                  type="button"
+                  disabled={chunksLoading || chunksResponse.offset + chunksResponse.limit >= chunksResponse.totalChunks}
+                  onClick={() => void loadChunks(chunksResponse.offset + chunksResponse.limit)}
+                  className="text-sm disabled:opacity-50"
+                  style={{ color: UI_COLORS.text.body }}
+                >
+                  Next
+                </button>
+              </div>
+            )}
+          </>
+        ) : null}
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }
 

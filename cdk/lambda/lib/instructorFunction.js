@@ -1761,6 +1761,122 @@ exports.handler = async (event, context) => {
           });
         }
         break;
+      case "GET /instructor/knowledge_base_chunks":
+        {
+          const params = event.queryStringParameters || {};
+          const { persona_id, simulation_group_id, filename } = params;
+          const rawOffset = params.offset ?? "0";
+          const rawLimit = params.limit ?? "20";
+          const offset = Number(rawOffset);
+          const requestedLimit = Number(rawLimit);
+          const limit = Math.min(requestedLimit, 50);
+
+          if (
+            !persona_id ||
+            !simulation_group_id ||
+            !filename ||
+            filename.includes("/") ||
+            filename.includes("\\") ||
+            !/^\d+$/.test(rawOffset) ||
+            !/^\d+$/.test(rawLimit) ||
+            !Number.isSafeInteger(offset) ||
+            offset > 100000 ||
+            !Number.isSafeInteger(requestedLimit) ||
+            requestedLimit < 1
+          ) {
+            response.statusCode = 400;
+            response.body = JSON.stringify({
+              error: "persona_id, simulation_group_id, filename, and valid pagination parameters are required",
+            });
+            break;
+          }
+
+          try {
+            if (!userRoles.includes("admin")) {
+              const personaAuthz = await verifyPersonaOwnership(
+                sqlConnection,
+                persona_id,
+                userEmailAttribute
+              );
+              if (!personaAuthz.authorized) {
+                response.statusCode = 403;
+                response.body = JSON.stringify({
+                  error: "Forbidden: you do not own this resource",
+                });
+                break;
+              }
+            }
+
+            const personaGroup = await sqlConnection`
+              SELECT simulation_group_id
+              FROM "personas"
+              WHERE persona_id = ${persona_id};
+            `;
+            if (
+              !personaGroup.length ||
+              String(personaGroup[0].simulation_group_id) !== String(simulation_group_id)
+            ) {
+              response.statusCode = 404;
+              response.body = JSON.stringify({ error: "Patient not found" });
+              break;
+            }
+
+            const vectorTables = await sqlConnection`
+              SELECT
+                to_regclass('public.langchain_pg_embedding') AS embedding_table,
+                to_regclass('public.langchain_pg_collection') AS collection_table;
+            `;
+            let chunks = [];
+            let totalChunks = 0;
+            if (vectorTables[0]?.embedding_table && vectorTables[0]?.collection_table) {
+              const sourceSuffix = `/${simulation_group_id}/${persona_id}/documents/${filename}`;
+              const collection = await sqlConnection`
+                SELECT uuid
+                FROM langchain_pg_collection
+                WHERE name = ${persona_id};
+              `;
+
+              if (collection.length) {
+                const countResult = await sqlConnection`
+                  SELECT COUNT(*) AS total_chunks
+                  FROM langchain_pg_embedding e
+                  WHERE e.collection_id = ${collection[0].uuid}
+                    AND RIGHT(
+                      COALESCE(e.cmetadata->>'source', ''),
+                      LENGTH(${sourceSuffix}::text)
+                    ) = ${sourceSuffix};
+                `;
+                totalChunks = Number(countResult[0]?.total_chunks ?? 0);
+
+                chunks = await sqlConnection`
+                  SELECT e.id::text AS id, COALESCE(e.document, '') AS content
+                  FROM langchain_pg_embedding e
+                  WHERE e.collection_id = ${collection[0].uuid}
+                    AND RIGHT(
+                      COALESCE(e.cmetadata->>'source', ''),
+                      LENGTH(${sourceSuffix}::text)
+                    ) = ${sourceSuffix}
+                  ORDER BY e.id
+                  LIMIT ${limit}
+                  OFFSET ${offset};
+                `;
+              }
+            }
+
+            response.statusCode = 200;
+            response.body = JSON.stringify({
+              chunks,
+              totalChunks,
+              offset,
+              limit,
+            });
+          } catch (err) {
+            response.statusCode = 500;
+            logger.error("Operation failed", { error: err.message, stack: err.stack });
+            response.body = JSON.stringify({ error: "Internal server error" });
+          }
+        }
+        break;
       case "POST /instructor/update_voice_settings":
         if (
           event.queryStringParameters != null &&
